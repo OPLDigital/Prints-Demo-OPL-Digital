@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Prints Demo - OPL Digital</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="popup-shell">
+      <header class="brand">
+        <img src="assets/Logo_Negativo.svg" alt="OPL Digital">
+        <div>
+          <h1>Prints Demo</h1>
+          <p>Prepare prints de midia com rapidez</p>
+        </div>
+      </header>
+
+      <section class="status-card">
+        <label class="toggle-row">
+          <span>
+            <strong>Modo de edicao</strong>
+            <small id="status">Pronto para editar a pagina.</small>
+          </span>
+          <input id="enabled" type="checkbox">
+        </label>
+        <div class="quick-actions">
+          <button id="refreshPage" class="primary-action" type="button">Aplicar agora</button>
+          <button id="detectAgain" type="button">Buscar anuncios</button>
+          <button id="pinPanel" type="button">Painel fixo</button>
+          <button id="clearAll" type="button">Limpar</button>
+        </div>
+      </section>
+
+      <section class="control-card compact-card">
+        <div class="section-title">
+          <div>
+            <h2>Barra mobile</h2>
+            <p>Adiciona a barra inferior do iPhone ao print.</p>
+          </div>
+        </div>
+        <label class="toggle-row compact-toggle">
+          <span>
+            <strong>Mostrar barra</strong>
+            <small>Aparece no screenshot do navegador.</small>
+          </span>
+          <input id="mobileBarEnabled" type="checkbox">
+        </label>
+        <div class="mobile-grid">
+          <label>
+            <span>Estilo</span>
+            <select id="mobileBarTheme">
+              <option value="dark">Cinza + branco</option>
+              <option value="light">Branco + preto</option>
+            </select>
+          </label>
+          <label>
+            <span>Texto</span>
+            <input id="mobileBarText" type="text" placeholder="dominio.com.br">
+          </label>
+        </div>
+      </section>
+
+      <section class="control-card">
+        <div class="section-title">
+          <div>
+            <h2>Anuncios encontrados</h2>
+            <p>Escolha o slot, troque o criativo e controle o que fica visivel.</p>
+          </div>
+        </div>
+        <div id="adList" class="ad-list"></div>
+      </section>
+
+      <section class="control-card">
+        <div class="section-title">
+          <div>
+            <h2>Tamanho manual</h2>
+            <p>Use quando o formato desejado ainda nao apareceu na lista.</p>
+          </div>
+        </div>
+        <div class="custom-grid">
+          <label>
+            <span>Largura</span>
+            <input id="customW" type="number" min="1" placeholder="300">
+          </label>
+          <label>
+            <span>Altura</span>
+            <input id="customH" type="number" min="1" placeholder="250">
+          </label>
+        </div>
+        <label class="file-pill">
+          <span>Adicionar criativo</span>
+          <input id="customFile" type="file" accept="image/png,image/jpeg,image/gif">
+        </label>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
