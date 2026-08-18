@@ -32,20 +32,26 @@ Para publicar oficialmente, e preciso criar uma conta de desenvolvedor da Chrome
 
 1. Abra o site onde o print sera feito.
 2. Clique no icone da extensao **Prints Demo - OPL Digital**.
-3. Veja a area **Anuncios encontrados** para conferir os slots, suas dimensoes e o preview do criativo original quando o navegador permitir.
-4. Suba um PNG, JPG ou GIF diretamente no anuncio detectado.
-5. Deixe **Modo de edicao** ligado.
-6. Clique em **Aplicar agora** se o anuncio carregar depois.
+3. Use **Identificar anuncios** para exibir temporariamente um numero sobre cada espaco da pagina.
+4. Use **Localizar** para rolar ate um anuncio ou **Isolar** para ocultar temporariamente os demais.
+5. Suba um PNG, JPG, GIF ou WebP diretamente no anuncio detectado.
+6. Escolha entre substituir somente aquele anuncio ou todos os anuncios do mesmo tamanho.
+
+Se um site usar uma estrutura de anuncio incomum, clique em **Selecionar na pagina** e depois clique diretamente sobre o criativo. A selecao manual funciona inclusive sobre iframes e fica ativa durante a navegacao atual.
 
 Cada anuncio pode manter o tamanho original do slot ou ativar **Usar tamanho real do criativo no site**. Essa opcao permite, por exemplo, usar um criativo `320x480` no lugar de um slot `300x250`. Quando ligada, a extensao tenta substituir o conteiner inteiro do anuncio e ajustar os pais proximos para que o criativo nao fique preso na caixa antiga.
 
-## Painel fixo
-
-Popups de extensao Chromium fecham automaticamente quando perdem foco. Para trabalhar com o painel aberto, use o botao **Painel fixo**. Ele abre a mesma interface em uma janela separada, que permanece aberta enquanto voce clica no site ou usa o DevTools. A janela fixa fica vinculada a aba do site que estava ativa quando voce clicou no botao.
+Os identificadores somem automaticamente quando o criativo correspondente e aplicado e tambem expiram depois de dois minutos, evitando que aparecam no print final.
 
 ## Exibir somente um anuncio
 
-Em cada card de anuncio existe a opcao **Exibir somente este anuncio no site**. Ao marcar, a extensao esconde os outros anuncios detectados e deixa visivel apenas aquele slot. Desmarque para voltar a exibir todos.
+Em cada card de anuncio existe a opcao **Isolar**. Ela esconde os outros anuncios detectados e deixa visivel apenas aquele slot. A selecao pertence somente a aba atual e nao afeta outros sites.
+
+## Configuracoes por site
+
+Os criativos e a barra mobile ficam separados por dominio. Um criativo configurado em um portal nao e aplicado automaticamente em outro. A ativacao da extensao tambem pode ser controlada individualmente por site.
+
+Os arquivos de imagem ficam em um armazenamento proprio da extensao; a configuracao principal guarda apenas os metadados necessarios.
 
 ## Barra mobile
 
@@ -65,6 +71,8 @@ A versao anterior aos ajustes atuais foi salva em `prints-demo-opl-extension-bac
 
 A extensao procura elementos com dimensoes iguais ou muito proximas dos formatos configurados e sinais reais de anuncio no elemento ou nos pais, como `adsbygoogle`, `gpt`, `ad-slot`, `doubleclick`, `publicidade`, `anuncio`, `sponsored` ou redes de midia programatica. Isso evita listar imagens comuns do site como se fossem anuncios.
 
+Tambem sao considerados iframes responsivos com proporcao de formatos publicitarios, slots dentro de shadow DOM e nomes comuns como `leaderboard`, `billboard`, `mrec`, `halfpage` e `interstitial`. Candidatos sobrepostos sao consolidados para evitar cards duplicados.
+
 - `300x250`
 - `320x480`
 - `320x50`
@@ -81,5 +89,10 @@ Tambem aceita dimensoes personalizadas pelo popup.
 ## Limites importantes
 
 - Se o anuncio estiver dentro de um iframe de terceiro, a extensao nao consegue alterar o conteudo interno por seguranca do navegador. Nesse caso ela substitui visualmente o proprio iframe quando o tamanho bate.
-- Alguns sites recarregam anuncios de forma agressiva. O content script observa mudancas na pagina e reaplica, mas pode ser necessario clicar em **Aplicar agora**.
+- Alguns sites recarregam anuncios de forma agressiva. O content script observa mudancas na pagina e reaplica, mas pode ser necessario clicar em **Atualizar busca**.
 - GIFs animados funcionam quando o navegador renderiza o arquivo como imagem comum.
+- Cada arquivo pode ter no maximo 15 MB.
+
+## Versao
+
+Versao atual: `0.3.0`

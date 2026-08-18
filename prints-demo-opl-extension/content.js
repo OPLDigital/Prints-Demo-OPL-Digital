@@ -1,47 +1,61 @@
 const STORAGE_KEY = "printsDemoOplConfig";
 const ROOT_ATTR = "data-prints-demo-opl-id";
+const SLOT_ATTR = "data-prints-demo-opl-slot-key";
 const TOLERANCE = 4;
-
-let config = {
-  enabled: true,
-  replacements: {},
-  customSizes: []
-};
-
-let observer = null;
-let scanTimer = null;
-let idCounter = 0;
 const MOBILE_BAR_ID = "prints-demo-opl-mobile-bar";
-let lastReplacementSignature = "";
+const MARKER_CLASS = "prints-demo-opl-marker";
+const PICKER_CLASS = "prints-demo-opl-picker-ui";
+const OWNED_SELECTOR = `[data-prints-demo-opl-replacement='true'], .${MARKER_CLASS}, .${PICKER_CLASS}, #${MOBILE_BAR_ID}`;
+const CANDIDATE_SELECTOR = [
+  "iframe", "img", "ins", "object", "embed", "amp-ad", "video", "canvas",
+  "[data-ad-slot]", "[data-ad-client]", "[data-google-query-id]", "[data-google-container-id]",
+  "[id*='google_ads' i]", "[id*='ad-' i]", "[id^='ad_' i]", "[class*='adsbygoogle' i]",
+  "[class*='ad-slot' i]", "[class*='adunit' i]", "[class*='advert' i]", "[class*='banner' i]",
+  "[id*='sponsor' i]", "[class*='sponsor' i]", "[id*='publicidade' i]", "[class*='publicidade' i]",
+  "[id*='leaderboard' i]", "[class*='leaderboard' i]", "[id*='billboard' i]", "[class*='billboard' i]",
+  "[id*='mrec' i]", "[class*='mrec' i]", "[aria-label*='advert' i]", "[aria-label*='publicidade' i]"
+].join(",");
 
 const DEFAULT_SIZES = [
-  [300, 250],
-  [320, 480],
-  [320, 50],
-  [336, 280],
-  [300, 600],
-  [160, 600],
-  [728, 90],
-  [970, 250],
-  [250, 250],
-  [320, 100]
+  [300, 250], [320, 480], [320, 50], [336, 280], [300, 600], [160, 600],
+  [728, 90], [970, 250], [250, 250], [320, 100], [970, 90], [468, 60],
+  [300, 50], [320, 250], [320, 320], [320, 400], [360, 300], [414, 125],
+  [120, 600], [120, 240]
 ];
 
-const EXTRA_AD_SIZES = [
-  [970, 90],
-  [468, 60],
-  [300, 50],
-  [320, 250],
-  [320, 320],
-  [320, 400],
-  [360, 300],
-  [414, 125],
-  [120, 600],
-  [120, 240]
-];
-
-const AD_WORD_PATTERN = /(^|[^a-z0-9])(ad|ads|adunit|adslot|adsbygoogle|advert|advertising|banner|dfp|gpt|pub|publicidade|anuncio|patrocinado|sponsor|sponsored|doubleclick|googlesyndication|taboola|outbrain|teads|criteo)([^a-z0-9]|$)/i;
+const AD_WORD_PATTERN = /(^|[^a-z0-9])(ad|ads|adunit|adslot|adsbygoogle|advert|advertising|banner|billboard|leaderboard|mrec|rectangle|halfpage|skyscraper|interstitial|dfp|gpt|pub|publicidade|anuncio|anúncio|patrocinado|sponsor|sponsored|doubleclick|googlesyndication|taboola|outbrain|teads|criteo)([^a-z0-9]|$)/i;
 const AD_URL_PATTERN = /(doubleclick|googlesyndication|googleadservices|securepubads|pagead|adservice|adnxs|criteo|taboola|outbrain|teads|rubiconproject|pubmatic|openx|smartadserver|yieldmo|amazon-adsystem|media\.net|serving-sys|flashtalking)/i;
+
+let config = { version: 2, siteProfiles: {} };
+let observer = null;
+let scanTimer = null;
+let scanIdleHandle = null;
+let idCounter = 0;
+let identifyMode = false;
+let identifyTimer = null;
+let isolatedSlotKey = "";
+let assetCache = new Map();
+let slotRegistry = new Map();
+let lastSignature = "";
+let markerFrame = null;
+let pickerMode = false;
+let pickerTarget = null;
+let manualElements = new Map();
+
+function siteKey() {
+  return location.origin === "null" ? `file://${location.pathname.split("/").slice(0, 2).join("/")}` : location.origin;
+}
+
+function profile() {
+  const stored = config.siteProfiles?.[siteKey()] || {};
+  return {
+    enabled: stored.enabled !== false,
+    sizeReplacements: stored.sizeReplacements || {},
+    slotReplacements: stored.slotReplacements || {},
+    customSizes: stored.customSizes || [],
+    mobileBar: { enabled: false, theme: "dark", text: "", ...(stored.mobileBar || {}) }
+  };
+}
 
 function sizeKey(width, height) {
   return `${width}x${height}`;
@@ -49,10 +63,8 @@ function sizeKey(width, height) {
 
 function knownAdSizes() {
   const map = new Map();
-  [...DEFAULT_SIZES, ...EXTRA_AD_SIZES, ...(config.customSizes || [])].forEach(([width, height]) => {
-    map.set(sizeKey(width, height), [width, height]);
-  });
-  Object.keys(config.replacements || {}).forEach((key) => {
+  [...DEFAULT_SIZES, ...profile().customSizes].forEach(([width, height]) => map.set(sizeKey(width, height), [width, height]));
+  Object.keys(profile().sizeReplacements).forEach((key) => {
     const [width, height] = key.split("x").map(Number);
     if (width && height) map.set(key, [width, height]);
   });
@@ -60,45 +72,71 @@ function knownAdSizes() {
 }
 
 function isKnownAdSize(width, height) {
-  return knownAdSizes().some(([targetW, targetH]) => {
-    return Math.abs(width - targetW) <= TOLERANCE && Math.abs(height - targetH) <= TOLERANCE;
+  return knownAdSizes().some(([targetWidth, targetHeight]) => Math.abs(width - targetWidth) <= TOLERANCE && Math.abs(height - targetHeight) <= TOLERANCE);
+}
+
+function isPlausibleResponsiveSize(width, height) {
+  if (isKnownAdSize(width, height)) return true;
+  if (width < 100 || height < 40 || width > 2000 || height > 1400) return false;
+  const ratio = width / height;
+  return knownAdSizes().some(([targetWidth, targetHeight]) => {
+    const targetRatio = targetWidth / targetHeight;
+    const scale = width / targetWidth;
+    return Math.abs(ratio - targetRatio) / targetRatio <= 0.055 && scale >= 0.6 && scale <= 1.65;
   });
 }
 
-function replacementEntries() {
-  return Object.entries(config.replacements || {}).filter(([, value]) => value?.dataUrl);
-}
-
-function selectedOnlyIds() {
-  return config.onlyAdIds || [];
-}
-
-function replacementSignature() {
-  return JSON.stringify({
-    enabled: Boolean(config.enabled),
-    replacements: config.replacements || {},
-    onlyAdIds: config.onlyAdIds || []
-  });
-}
-
-function scheduleScan(options = {}) {
-  const scanOptions = options?.reset ? { reset: true } : {};
-  window.clearTimeout(scanTimer);
-  scanTimer = window.setTimeout(() => scanPage(scanOptions), 180);
+function collectCandidates() {
+  manualElements.forEach((_size, element) => { if (!element.isConnected) manualElements.delete(element); });
+  const candidates = new Set(manualElements.keys());
+  const roots = [document];
+  for (let rootIndex = 0; rootIndex < roots.length; rootIndex += 1) {
+    const root = roots[rootIndex];
+    root.querySelectorAll?.(CANDIDATE_SELECTOR).forEach((element) => candidates.add(element));
+    root.querySelectorAll?.("*").forEach((element) => {
+      if (element.shadowRoot && !roots.includes(element.shadowRoot)) roots.push(element.shadowRoot);
+    });
+  }
+  return [...candidates];
 }
 
 async function loadConfig() {
   const result = await chrome.storage.local.get(STORAGE_KEY);
-  config = {
-    ...config,
-    ...(result[STORAGE_KEY] || {})
+  const stored = result[STORAGE_KEY] || {};
+  config = stored.version === 2
+    ? { version: 2, siteProfiles: stored.siteProfiles || {} }
+    : { version: 2, siteProfiles: {} };
+  await hydrateAssets();
+}
+
+async function hydrateAssets() {
+  const current = profile();
+  const ids = [...new Set([...Object.values(current.sizeReplacements), ...Object.values(current.slotReplacements)].map((item) => item?.assetId).filter(Boolean))];
+  const missing = ids.filter((id) => !assetCache.has(id));
+  if (!missing.length) return;
+  const assets = await chrome.runtime.sendMessage({ type: "PRINTS_DEMO_ASSET_GET", ids: missing }).catch(() => ({}));
+  Object.entries(assets || {}).forEach(([id, asset]) => { if (asset?.dataUrl) assetCache.set(id, asset); });
+}
+
+function replacementFor(slotKeyValue, width, height) {
+  const current = profile();
+  const creative = current.slotReplacements[slotKeyValue] || current.sizeReplacements[sizeKey(width, height)];
+  if (!creative) return null;
+  const asset = assetCache.get(creative.assetId);
+  if (!asset?.dataUrl) return null;
+  const slotWidth = width;
+  const slotHeight = height;
+  return {
+    key: sizeKey(width, height),
+    creative: { ...creative, dataUrl: asset.dataUrl },
+    renderWidth: creative.resizeSlot && creative.creativeWidth ? creative.creativeWidth : slotWidth,
+    renderHeight: creative.resizeSlot && creative.creativeHeight ? creative.creativeHeight : slotHeight
   };
-  config.replacements ||= {};
-  config.customSizes ||= [];
-  config.onlyAdIds ||= [];
-  config.mobileBar ||= { enabled: false, theme: "dark", text: "" };
-  config.mobileBar.theme ||= "dark";
-  config.mobileBar.text ||= "";
+}
+
+function configSignature() {
+  const current = profile();
+  return JSON.stringify({ enabled: current.enabled, size: current.sizeReplacements, slots: current.slotReplacements, isolatedSlotKey });
 }
 
 function parseCssPixels(value) {
@@ -110,571 +148,617 @@ function parseCssPixels(value) {
 function getElementSize(element) {
   const rect = element.getBoundingClientRect();
   const computed = window.getComputedStyle(element);
-  const attrWidth = Number(element.getAttribute("width"));
-  const attrHeight = Number(element.getAttribute("height"));
-  const cssWidth = parseCssPixels(computed.width);
-  const cssHeight = parseCssPixels(computed.height);
-
   return {
-    width: Math.round(rect.width || cssWidth || attrWidth || element.offsetWidth || 0),
-    height: Math.round(rect.height || cssHeight || attrHeight || element.offsetHeight || 0)
+    width: Math.round(rect.width || parseCssPixels(computed.width) || Number(element.getAttribute("width")) || element.offsetWidth || 0),
+    height: Math.round(rect.height || parseCssPixels(computed.height) || Number(element.getAttribute("height")) || element.offsetHeight || 0)
   };
-}
-
-function findReplacement(width, height) {
-  for (const [key, creative] of replacementEntries()) {
-    const [slotW, slotH] = key.split("x").map(Number);
-    if (Math.abs(width - slotW) <= TOLERANCE && Math.abs(height - slotH) <= TOLERANCE) {
-      const renderW = creative.resizeSlot && creative.creativeWidth ? creative.creativeWidth : slotW;
-      const renderH = creative.resizeSlot && creative.creativeHeight ? creative.creativeHeight : slotH;
-      return { key, creative, slotW, slotH, renderW, renderH };
-    }
-  }
-  return null;
 }
 
 function nodeSignalText(element) {
   return [
     element.id,
     typeof element.className === "string" ? element.className : "",
-    element.getAttribute("aria-label"),
-    element.getAttribute("title"),
-    element.getAttribute("role"),
-    element.getAttribute("src"),
-    element.getAttribute("href"),
-    element.getAttribute("data-src"),
-    element.getAttribute("data-ad-slot"),
-    element.getAttribute("data-ad-client"),
-    element.getAttribute("data-google-query-id"),
-    element.getAttribute("data-google-container-id")
+    element.getAttribute("aria-label"), element.getAttribute("title"), element.getAttribute("role"),
+    element.getAttribute("src"), element.getAttribute("href"), element.getAttribute("data-src"),
+    element.getAttribute("data-ad-slot"), element.getAttribute("data-ad-client"),
+    element.getAttribute("data-google-query-id"), element.getAttribute("data-google-container-id")
   ].filter(Boolean).join(" ");
+}
+
+function parentAcrossShadow(element) {
+  if (element?.parentElement) return element.parentElement;
+  const root = element?.getRootNode?.();
+  return root instanceof ShadowRoot ? root.host : null;
 }
 
 function hasAdSignal(element) {
   let current = element;
-  let depth = 0;
-
-  while (current instanceof HTMLElement && depth < 6) {
-    const signalText = nodeSignalText(current);
-    if (AD_WORD_PATTERN.test(signalText) || AD_URL_PATTERN.test(signalText)) return true;
-    current = current.parentElement;
-    depth += 1;
+  for (let depth = 0; current instanceof HTMLElement && depth < 6; depth += 1) {
+    const signal = nodeSignalText(current);
+    if (AD_WORD_PATTERN.test(signal) || AD_URL_PATTERN.test(signal)) return true;
+    current = parentAcrossShadow(current);
   }
-
   return false;
 }
 
 function isAdNetworkElement(element) {
-  const signalText = nodeSignalText(element);
-  return AD_URL_PATTERN.test(signalText) || element.matches?.("ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[name^='google_ads_iframe']");
+  const signal = nodeSignalText(element);
+  return AD_URL_PATTERN.test(signal) || element.matches?.("ins.adsbygoogle, iframe[id^='google_ads_iframe'], iframe[name^='google_ads_iframe']");
 }
 
-function isLikelyAdElement(element, width = 0, height = 0) {
-  if (!(element instanceof HTMLElement)) return false;
-  if (element.closest("[data-prints-demo-opl-replacement='true']")) return false;
+function isLikelyAdElement(element, width, height) {
+  if (!(element instanceof HTMLElement) || element.closest(OWNED_SELECTOR)) return false;
   if (element.dataset.printsDemoOplHidden === "true") return false;
-
   const tag = element.tagName.toLowerCase();
-  const hasKnownSize = width > 0 && height > 0 && isKnownAdSize(width, height);
-  const hasSignal = hasAdSignal(element);
-  const isNetwork = isAdNetworkElement(element);
-
+  const attrWidth = Number(element.getAttribute("width")) || 0;
+  const attrHeight = Number(element.getAttribute("height")) || 0;
+  const known = width > 0 && height > 0 && isPlausibleResponsiveSize(width, height);
+  const knownAttributes = attrWidth > 0 && attrHeight > 0 && isPlausibleResponsiveSize(attrWidth, attrHeight);
+  const signal = hasAdSignal(element);
+  const network = isAdNetworkElement(element);
   if (tag === "amp-ad") return true;
-  if (tag === "ins") return hasSignal || element.classList.contains("adsbygoogle");
-  if (tag === "iframe") return isNetwork || (hasKnownSize && hasSignal);
-  if (["object", "embed"].includes(tag)) return hasKnownSize && (hasSignal || isNetwork);
-
-  return hasKnownSize && hasSignal;
-}
-
-function createReplacementElement(source, match, width, height) {
-  const wrapper = document.createElement("span");
-  const image = document.createElement("img");
-  const sourceDisplay = window.getComputedStyle(source).display;
-  const renderWidth = match.renderW || width;
-  const renderHeight = match.renderH || height;
-  const objectFit = {
-    stretch: "fill",
-    contain: "contain",
-    cover: "cover"
-  }[match.creative.fillMode || "stretch"] || "fill";
-
-  wrapper.dataset.printsDemoOplReplacement = "true";
-  wrapper.dataset.printsDemoOplSize = match.key;
-  wrapper.style.setProperty("display", sourceDisplay === "inline" ? "inline-block" : sourceDisplay || "block", "important");
-  wrapper.style.setProperty("width", `${renderWidth}px`, "important");
-  wrapper.style.setProperty("height", `${renderHeight}px`, "important");
-  wrapper.style.setProperty("min-width", `${renderWidth}px`, "important");
-  wrapper.style.setProperty("min-height", `${renderHeight}px`, "important");
-  wrapper.style.setProperty("max-width", `${renderWidth}px`, "important");
-  wrapper.style.setProperty("max-height", `${renderHeight}px`, "important");
-  wrapper.style.setProperty("position", "relative", "important");
-  wrapper.style.setProperty("overflow", "visible", "important");
-  wrapper.style.setProperty("vertical-align", "top", "important");
-  wrapper.style.setProperty("background", "#fff", "important");
-  wrapper.style.setProperty("box-sizing", "content-box", "important");
-  wrapper.style.setProperty("margin", "0 auto", "important");
-  wrapper.style.setProperty("clear", "both", "important");
-
-  image.src = match.creative.dataUrl;
-  image.alt = `Prints Demo OPL ${match.key}`;
-  image.width = renderWidth;
-  image.height = renderHeight;
-  image.style.setProperty("display", "block", "important");
-  image.style.setProperty("width", `${renderWidth}px`, "important");
-  image.style.setProperty("height", `${renderHeight}px`, "important");
-  image.style.setProperty("min-width", `${renderWidth}px`, "important");
-  image.style.setProperty("min-height", `${renderHeight}px`, "important");
-  image.style.setProperty("max-width", `${renderWidth}px`, "important");
-  image.style.setProperty("max-height", `${renderHeight}px`, "important");
-  image.style.setProperty("object-fit", objectFit, "important");
-  image.style.setProperty("border", "0", "important");
-  image.style.setProperty("margin", "0", "important");
-  image.style.setProperty("padding", "0", "important");
-
-  wrapper.append(image);
-  return wrapper;
+  if (tag === "ins") return signal || element.classList.contains("adsbygoogle");
+  if (tag === "iframe") return network || signal || known || knownAttributes;
+  if (["object", "embed"].includes(tag)) return known && (signal || network);
+  return known && signal;
 }
 
 function findReplacementTarget(element, width, height) {
   let target = element;
-  let current = element.parentElement;
-  let depth = 0;
-
-  while (current instanceof HTMLElement && depth < 5) {
+  let current = parentAcrossShadow(element);
+  for (let depth = 0; current instanceof HTMLElement && depth < 4; depth += 1) {
     const size = getElementSize(current);
     const closeWidth = Math.abs(size.width - width) <= 30;
     const closeHeight = Math.abs(size.height - height) <= 30;
-    const currentHasAdSignal = hasAdSignal(current);
-
-    if ((closeWidth && closeHeight) || currentHasAdSignal) {
-      target = current;
-    }
-
-    if (!closeWidth && !closeHeight && !currentHasAdSignal) break;
-    current = current.parentElement;
-    depth += 1;
+    const directSignal = AD_WORD_PATTERN.test(nodeSignalText(current)) || AD_URL_PATTERN.test(nodeSignalText(current));
+    if (closeWidth && closeHeight && directSignal) target = current;
+    if ((!closeWidth || !closeHeight) && !directSignal) break;
+    current = parentAcrossShadow(current);
   }
-
   return target;
 }
 
 function hasContextLabelText(element) {
-  const ownText = [...element.childNodes]
-    .filter((node) => node.nodeType === Node.TEXT_NODE)
-    .map((node) => node.textContent || "")
-    .join(" ")
-    .trim();
-
-  return /(publicidade|anuncio|anúncio|patrocinado|sponsored|continua depois)/i.test(ownText);
+  const text = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent || "").join(" ").trim();
+  return /(publicidade|anuncio|anúncio|patrocinado|sponsored|continua depois)/i.test(text);
 }
 
 function findCreativeElement(element, width, height) {
   if (!(element instanceof HTMLElement)) return element;
-
-  const nestedCandidates = [...(element.querySelectorAll?.("iframe,img,ins,a,object,embed,amp-ad,div,span") || [])].reverse();
-  for (const candidate of nestedCandidates) {
-    if (!(candidate instanceof HTMLElement)) continue;
-    if (candidate.closest("[data-prints-demo-opl-replacement='true']")) continue;
-    if (hasContextLabelText(candidate)) continue;
-
+  const nested = [...(element.querySelectorAll?.("iframe,img,ins,a,object,embed,amp-ad,div,span") || [])].reverse();
+  for (const candidate of nested) {
+    if (!(candidate instanceof HTMLElement) || candidate.closest(OWNED_SELECTOR) || hasContextLabelText(candidate)) continue;
     const size = getElementSize(candidate);
-    const closeWidth = Math.abs(size.width - width) <= 30;
-    const closeHeight = Math.abs(size.height - height) <= 30;
-    if (!closeWidth || !closeHeight) continue;
-    if (isAdNetworkElement(candidate) || hasAdSignal(candidate) || isKnownAdSize(size.width, size.height)) {
-      return candidate;
-    }
+    if (Math.abs(size.width - width) > 30 || Math.abs(size.height - height) > 30) continue;
+    if (isAdNetworkElement(candidate) || hasAdSignal(candidate) || isKnownAdSize(size.width, size.height)) return candidate;
   }
-
   return element;
+}
+
+function elementPath(element) {
+  const parts = [];
+  let current = element;
+  for (let depth = 0; current instanceof HTMLElement && depth < 6; depth += 1) {
+    let part = current.tagName.toLowerCase();
+    if (current.id) part += `#${current.id}`;
+    const adToken = [...current.classList].find((name) => AD_WORD_PATTERN.test(name));
+    if (adToken) part += `.${adToken}`;
+    const parent = parentAcrossShadow(current);
+    if (!current.id && parent) {
+      const siblings = [...parent.children].filter((node) => node.tagName === current.tagName);
+      part += `:nth-of-type(${Math.max(1, siblings.indexOf(current) + 1)})`;
+    }
+    parts.unshift(part);
+    if (current.id) break;
+    current = parent;
+  }
+  return parts.join(">");
+}
+
+function stableHash(value) {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function ensureSlotKey(element, width, height) {
+  const target = findReplacementTarget(element, width, height);
+  if (target.getAttribute(SLOT_ATTR)) return target.getAttribute(SLOT_ATTR);
+  const seed = [siteKey(), sizeKey(width, height), nodeSignalText(target).slice(0, 160), elementPath(target)].join("|");
+  const key = `slot-${stableHash(seed)}`;
+  target.setAttribute(SLOT_ATTR, key);
+  element.setAttribute(SLOT_ATTR, key);
+  return key;
+}
+
+function extractBackgroundUrl(backgroundImage) {
+  if (!backgroundImage || backgroundImage === "none") return "";
+  return backgroundImage.match(/url\(["']?(.+?)["']?\)/)?.[1] || "";
+}
+
+function extractPreview(element) {
+  const tag = element.tagName.toLowerCase();
+  const image = tag === "img" ? element : element.querySelector?.("img");
+  if (image instanceof HTMLImageElement) {
+    return {
+      previewUrl: image.currentSrc || image.src || image.getAttribute("data-src") || "",
+      originalWidth: image.naturalWidth || Number(image.getAttribute("width")) || 0,
+      originalHeight: image.naturalHeight || Number(image.getAttribute("height")) || 0,
+      kind: tag === "img" ? "Imagem" : "Imagem interna"
+    };
+  }
+  const backgroundUrl = extractBackgroundUrl(window.getComputedStyle(element).backgroundImage);
+  return {
+    previewUrl: backgroundUrl,
+    originalWidth: 0,
+    originalHeight: 0,
+    kind: backgroundUrl ? "Background" : tag.toUpperCase(),
+    sourceUrl: element.getAttribute("src") || element.getAttribute("data-src") || ""
+  };
+}
+
+function pageLocationLabel(top, visible) {
+  if (!visible) return "Reserva ainda não exibida";
+  const documentHeight = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0, window.innerHeight);
+  const center = top + window.innerHeight / 2;
+  const progress = Math.max(0, Math.min(1, center / documentHeight));
+  if (progress < 0.25) return "Topo da página";
+  if (progress > 0.75) return "Final da página";
+  return "Meio da página";
+}
+
+function registerSlot(element, width, height) {
+  const target = findReplacementTarget(element, width, height);
+  const slotKeyValue = ensureSlotKey(element, width, height);
+  const rect = target.getBoundingClientRect();
+  const preview = extractPreview(element);
+  const visible = rect.width >= 20 && rect.height >= 20 && window.getComputedStyle(target).visibility !== "hidden";
+  const top = Math.round(rect.top + window.scrollY);
+  const left = Math.round(rect.left + window.scrollX);
+  slotRegistry.set(slotKeyValue, {
+    element: target,
+    width,
+    height,
+    slotKey: slotKeyValue,
+    tag: element.tagName.toLowerCase(),
+    top,
+    left,
+    renderedWidth: Math.round(rect.width),
+    renderedHeight: Math.round(rect.height),
+    visible,
+    locationLabel: pageLocationLabel(top, visible),
+    previewUrl: preview.previewUrl || "",
+    sourceUrl: preview.sourceUrl || "",
+    originalWidth: preview.originalWidth || width,
+    originalHeight: preview.originalHeight || height,
+    kind: preview.kind
+  });
+  return { target, slotKeyValue };
 }
 
 function rememberStyle(element, property) {
   const key = `printsDemoOplOriginal${property.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())}`;
-  if (element.dataset[key] === undefined) {
-    element.dataset[key] = element.style.getPropertyValue(property);
-    element.dataset[`${key}Priority`] = element.style.getPropertyPriority(property);
-  }
+  if (element.dataset[key] !== undefined) return;
+  element.dataset[key] = element.style.getPropertyValue(property);
+  element.dataset[`${key}Priority`] = element.style.getPropertyPriority(property);
 }
 
 function restoreStyle(element, property) {
   const key = `printsDemoOplOriginal${property.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())}`;
   if (element.dataset[key] === undefined) return;
   const value = element.dataset[key];
-  const priority = element.dataset[`${key}Priority`] || "";
-  if (value) {
-    element.style.setProperty(property, value, priority);
-  } else {
-    element.style.removeProperty(property);
-  }
+  if (value) element.style.setProperty(property, value, element.dataset[`${key}Priority`] || "");
+  else element.style.removeProperty(property);
   delete element.dataset[key];
   delete element.dataset[`${key}Priority`];
 }
 
-function forceBoxSize(element, width, height) {
-  ["width", "height", "min-width", "min-height", "max-width", "max-height", "overflow", "display", "position", "clip-path"].forEach((property) => {
-    rememberStyle(element, property);
-  });
-  element.style.setProperty("width", `${width}px`, "important");
-  element.style.setProperty("height", `${height}px`, "important");
-  element.style.setProperty("min-width", `${width}px`, "important");
+function hideOriginal(element) {
+  if (element.dataset.printsDemoOplHidden === "true") return;
+  rememberStyle(element, "display");
+  element.dataset.printsDemoOplHidden = "true";
+  element.style.setProperty("display", "none", "important");
+}
+
+function restoreOriginal(element) {
+  restoreStyle(element, "display");
+  ["width", "height", "min-width", "min-height", "max-width", "max-height", "overflow", "position", "clip-path"].forEach((property) => restoreStyle(element, property));
+  delete element.dataset.printsDemoOplHidden;
+  delete element.dataset.printsDemoOplSize;
+}
+
+function forceContainer(element, height) {
+  ["min-height", "height", "max-height", "overflow", "position", "clip-path"].forEach((property) => rememberStyle(element, property));
+  element.dataset.printsDemoOplForced = "true";
   element.style.setProperty("min-height", `${height}px`, "important");
-  element.style.setProperty("max-width", `${width}px`, "important");
-  element.style.setProperty("max-height", `${height}px`, "important");
+  element.style.setProperty("height", "auto", "important");
+  element.style.setProperty("max-height", "none", "important");
   element.style.setProperty("overflow", "visible", "important");
-  element.style.setProperty("display", "block", "important");
   element.style.setProperty("position", "relative", "important");
   element.style.setProperty("clip-path", "none", "important");
 }
 
-function restoreForcedBox(element) {
-  ["width", "height", "min-width", "min-height", "max-width", "max-height", "overflow", "display", "position", "clip-path"].forEach((property) => {
-    restoreStyle(element, property);
-  });
-}
-
-function hideOriginal(element) {
-  if (element.dataset.printsDemoOplHidden === "true") return;
-  element.dataset.printsDemoOplOriginalDisplay = element.style.display;
-  element.dataset.printsDemoOplHidden = "true";
-  element.style.display = "none";
-}
-
-function restoreOriginal(element) {
-  const originalDisplay = element.dataset.printsDemoOplOriginalDisplay || "";
-  element.style.display = originalDisplay;
-  restoreForcedBox(element);
-  element.parentElement?.querySelectorAll?.("[data-prints-demo-opl-forced='true']").forEach((node) => {
-    restoreForcedBox(node);
+function removeReplacements() {
+  document.querySelectorAll("[data-prints-demo-opl-hidden='true']").forEach((node) => { if (node instanceof HTMLElement) restoreOriginal(node); });
+  document.querySelectorAll("[data-prints-demo-opl-replacement='true']").forEach((node) => node.remove());
+  document.querySelectorAll("[data-prints-demo-opl-forced='true']").forEach((node) => {
+    if (!(node instanceof HTMLElement)) return;
+    ["min-height", "height", "max-height", "overflow", "position", "clip-path"].forEach((property) => restoreStyle(node, property));
     delete node.dataset.printsDemoOplForced;
   });
-  let current = element.parentElement;
-  let depth = 0;
-  while (current instanceof HTMLElement && depth < 5) {
-    if (current.dataset.printsDemoOplForced === "true") {
-      restoreForcedBox(current);
-      delete current.dataset.printsDemoOplForced;
-    }
-    current = current.parentElement;
-    depth += 1;
-  }
-  delete element.dataset.printsDemoOplOriginalDisplay;
-  delete element.dataset.printsDemoOplHidden;
 }
 
-function removeReplacements() {
-  document.querySelectorAll("[data-prints-demo-opl-hidden='true']").forEach((node) => {
-    if (node instanceof HTMLElement) restoreOriginal(node);
-  });
-  document.querySelectorAll("[data-prints-demo-opl-replacement='true']").forEach((node) => {
-    const sourceId = node.getAttribute(ROOT_ATTR);
-    const source = sourceId ? document.querySelector(`[${ROOT_ATTR}='${sourceId}'][data-prints-demo-opl-hidden='true']`) : null;
-    if (source) restoreOriginal(source);
-    node.remove();
-  });
+function createReplacement(match, slotKeyValue) {
+  const layout = document.createElement("div");
+  const wrapper = document.createElement("span");
+  const image = document.createElement("img");
+  layout.dataset.printsDemoOplReplacement = "true";
+  layout.setAttribute(SLOT_ATTR, slotKeyValue);
+  layout.style.cssText = `display:block!important;width:100%!important;height:${match.renderHeight}px!important;min-height:${match.renderHeight}px!important;overflow:visible!important;position:relative!important;clear:both!important;`;
+  wrapper.dataset.printsDemoOplReplacement = "true";
+  wrapper.setAttribute(SLOT_ATTR, slotKeyValue);
+  wrapper.style.cssText = `display:block!important;width:${match.renderWidth}px!important;height:${match.renderHeight}px!important;overflow:hidden!important;position:relative!important;background:#fff!important;margin:0 auto!important;`;
+  image.src = match.creative.dataUrl;
+  image.alt = `Prints Demo OPL ${match.key}`;
+  image.width = match.renderWidth;
+  image.height = match.renderHeight;
+  const objectFit = { stretch: "fill", contain: "contain", cover: "cover" }[match.creative.fillMode] || "fill";
+  image.style.cssText = `display:block!important;width:100%!important;height:100%!important;object-fit:${objectFit}!important;border:0!important;margin:0!important;padding:0!important;`;
+  wrapper.append(image);
+  layout.append(wrapper);
+  return layout;
 }
 
-function slotIdSeed(element, width, height) {
-  return [
-    sizeKey(width, height),
-    element.tagName.toLowerCase(),
-    nodeSignalText(element).slice(0, 80),
-    element.getAttribute("src") || element.getAttribute("data-src") || ""
-  ].join("|");
-}
-
-function ensureSlotId(element, width, height) {
-  const target = findReplacementTarget(element, width, height);
-  if (target.dataset.printsDemoOplSlotId) return target.dataset.printsDemoOplSlotId;
-
-  const seed = slotIdSeed(target, width, height);
-  const sameSeedCount = [...document.querySelectorAll("[data-prints-demo-opl-slot-seed]")].filter((node) => {
-    return node instanceof HTMLElement && node.dataset.printsDemoOplSlotSeed === seed;
-  }).length;
-  const slotId = `slot-${Date.now()}-${idCounter++}-${sameSeedCount}`;
-  target.dataset.printsDemoOplSlotSeed = seed;
-  target.dataset.printsDemoOplSlotId = slotId;
-  element.dataset.printsDemoOplSlotId = slotId;
-  return slotId;
-}
-
-function mobileBarText() {
-  return config.mobileBar?.text || location.hostname.replace(/^www\./, "");
-}
-
-function applyMobileBar() {
-  document.getElementById(MOBILE_BAR_ID)?.remove();
-  if (!config.enabled || !config.mobileBar?.enabled) return;
-
-  const bar = document.createElement("div");
-  const isLight = config.mobileBar.theme === "light";
-
-  bar.id = MOBILE_BAR_ID;
-  bar.textContent = mobileBarText();
-  bar.style.setProperty("position", "fixed", "important");
-  bar.style.setProperty("left", "50%", "important");
-  bar.style.setProperty("bottom", "18px", "important");
-  bar.style.setProperty("transform", "translateX(-50%)", "important");
-  bar.style.setProperty("z-index", "2147483647", "important");
-  bar.style.setProperty("display", "block", "important");
-  bar.style.setProperty("max-width", "calc(100vw - 56px)", "important");
-  bar.style.setProperty("padding", "7px 16px", "important");
-  bar.style.setProperty("border-radius", "18px", "important");
-  bar.style.setProperty("background", isLight ? "rgba(255, 255, 255, 0.96)" : "rgba(48, 48, 52, 0.92)", "important");
-  bar.style.setProperty("color", isLight ? "#111111" : "#ffffff", "important");
-  bar.style.setProperty("border", isLight ? "1px solid rgba(0, 0, 0, 0.1)" : "1px solid rgba(255, 255, 255, 0.16)", "important");
-  bar.style.setProperty("box-shadow", "0 8px 24px rgba(0, 0, 0, 0.24)", "important");
-  bar.style.setProperty("font", "500 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", "important");
-  bar.style.setProperty("line-height", "1", "important");
-  bar.style.setProperty("white-space", "nowrap", "important");
-  bar.style.setProperty("overflow", "hidden", "important");
-  bar.style.setProperty("text-overflow", "ellipsis", "important");
-  bar.style.setProperty("pointer-events", "none", "important");
-
-  document.documentElement.append(bar);
-}
-
-function extractUrlFromBackground(backgroundImage) {
-  if (!backgroundImage || backgroundImage === "none") return "";
-  const match = backgroundImage.match(/url\(["']?(.+?)["']?\)/);
-  return match?.[1] || "";
-}
-
-function extractPreview(element) {
-  const tag = element.tagName.toLowerCase();
-  const image = tag === "img" ? element : element.querySelector?.("img");
-  const computed = window.getComputedStyle(element);
-  const backgroundUrl = extractUrlFromBackground(computed.backgroundImage);
-  const sourceUrl = element.getAttribute("src") || element.getAttribute("data-src") || "";
-
-  if (image instanceof HTMLImageElement) {
-    return {
-      previewUrl: image.currentSrc || image.src || image.getAttribute("data-src") || "",
-      originalWidth: image.naturalWidth || Number(image.getAttribute("width")) || 0,
-      originalHeight: image.naturalHeight || Number(image.getAttribute("height")) || 0,
-      kind: tag === "img" ? "IMG" : "IMG interna"
-    };
-  }
-
-  if (backgroundUrl) {
-    return {
-      previewUrl: backgroundUrl,
-      originalWidth: 0,
-      originalHeight: 0,
-      kind: "Background"
-    };
-  }
-
-  return {
-    previewUrl: "",
-    originalWidth: 0,
-    originalHeight: 0,
-    kind: tag.toUpperCase(),
-    sourceUrl
-  };
-}
-
-function applyReplacement(element, match, width, height) {
-  const target = element;
-
-  if (target.dataset.printsDemoOplSize === match.key && target.dataset.printsDemoOplHidden === "true") {
-    return;
-  }
-
-  const existingId = target.getAttribute(ROOT_ATTR);
-  if (existingId) {
-    const existingReplacement = document.querySelector(`[data-prints-demo-opl-replacement='true'][${ROOT_ATTR}='${existingId}']`);
-    existingReplacement?.remove();
-  }
-
-  const id = existingId || `opl-${Date.now()}-${idCounter++}`;
-  target.setAttribute(ROOT_ATTR, id);
-
-  const replacement = createReplacementElement(target, match, width, height);
-  replacement.setAttribute(ROOT_ATTR, id);
-  const layoutBox = document.createElement("div");
-  layoutBox.dataset.printsDemoOplReplacement = "true";
-  layoutBox.setAttribute(ROOT_ATTR, id);
-  layoutBox.style.setProperty("display", "block", "important");
-  layoutBox.style.setProperty("width", "100%", "important");
-  layoutBox.style.setProperty("min-height", `${match.renderH}px`, "important");
-  layoutBox.style.setProperty("height", `${match.renderH}px`, "important");
-  layoutBox.style.setProperty("overflow", "visible", "important");
-  layoutBox.style.setProperty("position", "relative", "important");
-  layoutBox.style.setProperty("clear", "both", "important");
-  layoutBox.append(replacement);
-  target.insertAdjacentElement("beforebegin", layoutBox);
-  target.dataset.printsDemoOplSize = match.key;
-
-  if (match.creative.resizeSlot && target.parentElement) {
-    forceBoxSize(target, match.renderW, match.renderH);
-
-    let current = target.parentElement;
-    let depth = 0;
-    while (current instanceof HTMLElement && depth < 5) {
-      const size = getElementSize(current);
-      if (Math.abs(size.width - width) <= 40 || Math.abs(size.height - height) <= 40) {
-        current.dataset.printsDemoOplForced = "true";
-        rememberStyle(current, "min-height");
-        rememberStyle(current, "height");
-        rememberStyle(current, "max-height");
-        rememberStyle(current, "overflow");
-        rememberStyle(current, "position");
-        rememberStyle(current, "clip-path");
-        current.style.setProperty("min-height", `${match.renderH}px`, "important");
-        current.style.setProperty("height", "auto", "important");
-        current.style.setProperty("max-height", "none", "important");
-        current.style.setProperty("overflow", "visible", "important");
-        current.style.setProperty("position", "relative", "important");
-        current.style.setProperty("clip-path", "none", "important");
-      }
-      current = current.parentElement;
-      depth += 1;
-    }
-  }
-
-  hideOriginal(target);
-}
-
-function hideAdOnly(element, slotId, width, height) {
+function applyReplacement(element, match, width, height, slotKeyValue) {
   const target = findCreativeElement(element, width, height);
   if (target.dataset.printsDemoOplHidden === "true") return;
-  const id = target.getAttribute(ROOT_ATTR) || `opl-filter-${Date.now()}-${idCounter++}`;
+  const layout = createReplacement(match, slotKeyValue);
+  const id = `opl-${Date.now()}-${idCounter++}`;
   target.setAttribute(ROOT_ATTR, id);
-  target.dataset.printsDemoOplSize = sizeKey(width, height);
-  target.dataset.printsDemoOplSlotId = slotId;
+  layout.setAttribute(ROOT_ATTR, id);
+  target.insertAdjacentElement("beforebegin", layout);
+  target.dataset.printsDemoOplSize = match.key;
+  target.setAttribute(SLOT_ATTR, slotKeyValue);
+  if (match.creative.resizeSlot) {
+    let current = target.parentElement;
+    for (let depth = 0; current instanceof HTMLElement && depth < 4; depth += 1) {
+      const size = getElementSize(current);
+      if (Math.abs(size.width - width) <= 40 || Math.abs(size.height - height) <= 40) forceContainer(current, match.renderHeight);
+      current = current.parentElement;
+    }
+  }
   hideOriginal(target);
 }
 
-function scanPage(options = {}) {
+function cleanRegistry() {
+  slotRegistry.forEach((slot, key) => { if (!slot.element?.isConnected) slotRegistry.delete(key); });
+}
+
+function repairMissingReplacements() {
+  document.querySelectorAll("[data-prints-demo-opl-hidden='true']").forEach((node) => {
+    if (!(node instanceof HTMLElement)) return;
+    const key = node.getAttribute(SLOT_ATTR);
+    if (!key || (isolatedSlotKey && isolatedSlotKey !== key)) return;
+    const replacement = document.querySelector(`[data-prints-demo-opl-replacement='true'][${SLOT_ATTR}='${key}']`);
+    if (!replacement) restoreOriginal(node);
+  });
+}
+
+function scanPage({ reset = false } = {}) {
   observer?.disconnect();
-
   try {
-    const signature = replacementSignature();
-    if (options.reset || signature !== lastReplacementSignature) {
+    const signature = configSignature();
+    if (reset || signature !== lastSignature) {
       removeReplacements();
-      lastReplacementSignature = signature;
+      lastSignature = signature;
     }
-    if (!config.enabled) return;
-
-    const candidates = document.querySelectorAll("iframe,img,ins,div,section,aside,article,a,object,embed,amp-ad");
-    const processedTargets = new Set();
-    candidates.forEach((element) => {
-      const { width, height } = getElementSize(element);
-      if (width < 20 || height < 20) return;
-      if (!isLikelyAdElement(element, width, height)) return;
-      const target = findReplacementTarget(element, width, height);
-      const slotId = ensureSlotId(element, width, height);
-      const onlyIds = selectedOnlyIds();
+    cleanRegistry();
+    repairMissingReplacements();
+    if (!profile().enabled) {
+      clearMarkers();
+      return;
+    }
+    const processedTargets = new WeakSet();
+    collectCandidates().forEach((element) => {
+      if (!(element instanceof HTMLElement)) return;
+      const storedManualSize = manualElements.get(element);
+      const measured = getElementSize(element);
+      const width = storedManualSize?.width || measured.width;
+      const height = storedManualSize?.height || measured.height;
+      if (width < 20 || height < 20 || (!storedManualSize && !isLikelyAdElement(element, width, height))) return;
+      const { target, slotKeyValue } = registerSlot(element, width, height);
       if (processedTargets.has(target)) return;
       processedTargets.add(target);
-
-      if (onlyIds.length && !onlyIds.includes(slotId)) {
-        hideAdOnly(element, slotId, width, height);
+      if (isolatedSlotKey && isolatedSlotKey !== slotKeyValue) {
+        hideOriginal(findCreativeElement(target, width, height));
         return;
       }
-
-      const match = findReplacement(width, height);
-      if (!match) return;
-      applyReplacement(findCreativeElement(element, width, height), match, width, height);
+      const match = replacementFor(slotKeyValue, width, height);
+      if (match) applyReplacement(target, match, width, height, slotKeyValue);
     });
+    renderMarkers();
+    applyMobileBar();
   } finally {
     startObserver();
   }
 }
 
-function detectVisibleAds() {
-  const seen = new Set();
-  const detected = [];
-  const candidates = document.querySelectorAll("iframe,img,ins,div,section,aside,article,a,object,embed,amp-ad");
+function scheduleScan(options = {}) {
+  window.clearTimeout(scanTimer);
+  if (scanIdleHandle && "cancelIdleCallback" in window) window.cancelIdleCallback(scanIdleHandle);
+  scanTimer = window.setTimeout(() => {
+    const run = () => scanPage(options);
+    if ("requestIdleCallback" in window) scanIdleHandle = window.requestIdleCallback(run, { timeout: 700 });
+    else run();
+  }, options.reset ? 40 : 280);
+}
 
-  candidates.forEach((element) => {
-    if (!(element instanceof HTMLElement)) return;
-    if (element.closest("[data-prints-demo-opl-replacement='true']")) return;
-
-    let width = 0;
-    let height = 0;
-    if (element.dataset.printsDemoOplSize) {
-      [width, height] = element.dataset.printsDemoOplSize.split("x").map(Number);
-    } else {
-      const size = getElementSize(element);
-      width = size.width;
-      height = size.height;
-      if (!isLikelyAdElement(element, width, height)) return;
+function detectedSlots() {
+  cleanRegistry();
+  const slots = [...slotRegistry.values()].map((slot) => {
+    if (slot.element?.isConnected && slot.element.dataset.printsDemoOplHidden !== "true") {
+      const rect = slot.element.getBoundingClientRect();
+      if (rect.width >= 20 && rect.height >= 20) {
+        slot.top = Math.round(rect.top + window.scrollY);
+        slot.left = Math.round(rect.left + window.scrollX);
+        slot.renderedWidth = Math.round(rect.width);
+        slot.renderedHeight = Math.round(rect.height);
+        slot.visible = window.getComputedStyle(slot.element).visibility !== "hidden";
+        slot.locationLabel = pageLocationLabel(slot.top, slot.visible);
+      } else {
+        slot.visible = false;
+        slot.locationLabel = pageLocationLabel(slot.top, false);
+      }
     }
+    return slot;
+  }).sort((a, b) => Number(b.visible) - Number(a.visible) || a.top - b.top || a.left - b.left || a.width - b.width);
 
-    if (width < 20 || height < 20) return;
-    const rect = element.getBoundingClientRect();
-    const key = sizeKey(width, height);
-    const preview = extractPreview(element);
-    const top = Math.round(rect.top + window.scrollY);
-    const left = Math.round(rect.left + window.scrollX);
-    const slotId = ensureSlotId(element, width, height);
-    const fingerprint = slotId;
-
-    if (seen.has(fingerprint)) return;
-    seen.add(fingerprint);
-
-    detected.push({
-      width,
-      height,
-      key,
-      slotId,
-      tag: element.tagName.toLowerCase(),
-      top,
-      left,
-      previewUrl: preview.previewUrl,
-      sourceUrl: preview.sourceUrl || "",
-      originalWidth: preview.originalWidth || width,
-      originalHeight: preview.originalHeight || height,
-      kind: preview.kind
+  const unique = [];
+  const hiddenSizes = new Set();
+  slots.forEach((slot) => {
+    if (!slot.visible) {
+      const key = sizeKey(slot.width, slot.height);
+      if (hiddenSizes.has(key)) return;
+      hiddenSizes.add(key);
+    }
+    const duplicate = unique.some((existing) => {
+      if (!slot.visible || !existing.visible) return false;
+      const samePosition = Math.abs(existing.top - slot.top) <= 8 && Math.abs(existing.left - slot.left) <= 8;
+      const sameBox = Math.abs(existing.renderedWidth - slot.renderedWidth) <= 8 && Math.abs(existing.renderedHeight - slot.renderedHeight) <= 8;
+      return samePosition && sameBox;
     });
+    if (!duplicate) unique.push(slot);
   });
 
-  return detected
-    .sort((a, b) => a.top - b.top || a.left - b.left || a.width - b.width || a.height - b.height)
-    .slice(0, 30);
+  return unique.slice(0, 60).map(({ element, ...slot }, index) => ({ ...slot, index: index + 1 }));
+}
+
+function clearMarkers() {
+  document.querySelectorAll(`.${MARKER_CLASS}`).forEach((node) => node.remove());
+}
+
+function renderMarkers() {
+  clearMarkers();
+  if (!identifyMode || !profile().enabled) return;
+  detectedSlots().forEach((slot) => {
+    if (replacementFor(slot.slotKey, slot.width, slot.height)) return;
+    const registrySlot = slotRegistry.get(slot.slotKey);
+    const element = registrySlot?.element;
+    if (!element?.isConnected || element.dataset.printsDemoOplHidden === "true") return;
+    const rect = element.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const marker = document.createElement("div");
+    marker.className = MARKER_CLASS;
+    marker.dataset.slotKey = slot.slotKey;
+    marker.textContent = `#${slot.index}  ·  ${slot.width}×${slot.height}`;
+    marker.style.cssText = `position:fixed!important;left:${rect.left}px!important;top:${rect.top}px!important;width:${rect.width}px!important;height:${rect.height}px!important;z-index:2147483646!important;display:grid!important;place-items:center!important;border:3px solid #12c8ed!important;border-radius:7px!important;background:repeating-linear-gradient(135deg,rgba(2,16,23,.74) 0,rgba(2,16,23,.74) 9px,rgba(18,200,237,.22) 9px,rgba(18,200,237,.22) 18px)!important;color:#fff!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),0 8px 24px rgba(0,0,0,.3)!important;text-shadow:0 2px 5px #000!important;font:950 15px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif!important;letter-spacing:.02em!important;pointer-events:none!important;`;
+    document.documentElement.append(marker);
+  });
+}
+
+function scheduleMarkerUpdate() {
+  if (!identifyMode || markerFrame) return;
+  markerFrame = requestAnimationFrame(() => { markerFrame = null; renderMarkers(); });
+}
+
+function setIdentify(enabled) {
+  identifyMode = Boolean(enabled) && profile().enabled;
+  window.clearTimeout(identifyTimer);
+  if (identifyMode) identifyTimer = window.setTimeout(() => { identifyMode = false; clearMarkers(); }, 120000);
+  renderMarkers();
+  return identifyMode;
+}
+
+function removePickerUi() {
+  document.querySelectorAll(`.${PICKER_CLASS}`).forEach((node) => node.remove());
+}
+
+function choosePickerTarget(start) {
+  if (!(start instanceof HTMLElement)) return null;
+  const choices = [];
+  let current = start;
+  for (let depth = 0; current instanceof HTMLElement && depth < 8; depth += 1) {
+    if (current.matches(OWNED_SELECTOR)) return null;
+    const size = getElementSize(current);
+    if (size.width >= 80 && size.height >= 40 && size.width <= 2000 && size.height <= 1400) {
+      const tag = current.tagName.toLowerCase();
+      let score = 0;
+      if (tag === "iframe" || tag === "amp-ad" || tag === "ins") score += 120;
+      if (hasAdSignal(current) || isAdNetworkElement(current)) score += 80;
+      if (isPlausibleResponsiveSize(size.width, size.height)) score += 60;
+      if (["img", "video", "canvas"].includes(tag)) score += 30;
+      score -= depth * 3;
+      choices.push({ element: current, size, score });
+    }
+    current = parentAcrossShadow(current);
+  }
+  return choices.sort((a, b) => b.score - a.score || (a.size.width * a.size.height) - (b.size.width * b.size.height))[0] || null;
+}
+
+function positionPickerOutline(choice) {
+  const outline = document.querySelector(`.${PICKER_CLASS}[data-picker-outline='true']`);
+  if (!outline || !choice?.element?.isConnected) return;
+  const rect = choice.element.getBoundingClientRect();
+  outline.style.left = `${rect.left}px`;
+  outline.style.top = `${rect.top}px`;
+  outline.style.width = `${rect.width}px`;
+  outline.style.height = `${rect.height}px`;
+  outline.textContent = `${Math.round(choice.size.width)}×${Math.round(choice.size.height)} · clique para selecionar`;
+}
+
+function onPickerMove(event) {
+  pickerTarget = choosePickerTarget(event.composedPath?.()[0] || event.target);
+  positionPickerOutline(pickerTarget);
+}
+
+function finishPicker() {
+  pickerMode = false;
+  pickerTarget = null;
+  document.removeEventListener("pointermove", onPickerMove, true);
+  document.removeEventListener("click", onPickerClick, true);
+  document.removeEventListener("keydown", onPickerKeyDown, true);
+  removePickerUi();
+}
+
+function onPickerClick(event) {
+  const choice = pickerTarget || choosePickerTarget(event.composedPath?.()[0] || event.target);
+  if (!choice) return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation();
+  const target = choice.element;
+  const width = Math.round(choice.size.width);
+  const height = Math.round(choice.size.height);
+  manualElements.set(target, { width, height });
+  target.dataset.printsDemoOplManual = "true";
+  registerSlot(target, width, height);
+  finishPicker();
+  scanPage({ reset: true });
+  focusSlot(ensureSlotKey(target, width, height));
+}
+
+function onPickerKeyDown(event) {
+  if (event.key === "Escape") finishPicker();
+}
+
+function setPicker(enabled) {
+  finishPicker();
+  pickerMode = Boolean(enabled) && profile().enabled;
+  if (!pickerMode) return false;
+  setIdentify(false);
+  const banner = document.createElement("div");
+  banner.className = PICKER_CLASS;
+  banner.textContent = "Prints Demo · Clique no anúncio que deseja adicionar · Esc para cancelar";
+  banner.style.cssText = "position:fixed!important;top:14px!important;left:50%!important;transform:translateX(-50%)!important;z-index:2147483647!important;padding:11px 16px!important;border:1px solid rgba(255,255,255,.22)!important;border-radius:10px!important;background:#07141b!important;color:#fff!important;box-shadow:0 12px 36px rgba(0,0,0,.45)!important;font:800 13px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif!important;pointer-events:none!important;";
+  const outline = document.createElement("div");
+  outline.className = PICKER_CLASS;
+  outline.dataset.pickerOutline = "true";
+  outline.style.cssText = "position:fixed!important;z-index:2147483646!important;display:grid!important;place-items:center!important;border:3px solid #12c8ed!important;border-radius:8px!important;background:rgba(18,200,237,.16)!important;color:#fff!important;text-shadow:0 1px 3px #000!important;font:900 12px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif!important;pointer-events:none!important;transition:left .06s linear,top .06s linear,width .06s linear,height .06s linear!important;";
+  document.documentElement.append(banner, outline);
+  document.addEventListener("pointermove", onPickerMove, true);
+  document.addEventListener("click", onPickerClick, true);
+  document.addEventListener("keydown", onPickerKeyDown, true);
+  return true;
+}
+
+function focusSlot(slotKeyValue) {
+  const slot = slotRegistry.get(slotKeyValue);
+  const replacement = document.querySelector(`[data-prints-demo-opl-replacement='true'][${SLOT_ATTR}='${slotKeyValue}']`);
+  const element = replacement || slot?.element;
+  if (!(element instanceof HTMLElement)) return false;
+  element.scrollIntoView({ behavior: "auto", block: "center", inline: "center" });
+  const pulse = document.createElement("div");
+  pulse.className = MARKER_CLASS;
+  pulse.style.cssText = "position:fixed!important;z-index:2147483647!important;border:4px solid #12c8ed!important;border-radius:10px!important;box-shadow:0 0 0 6px rgba(18,200,237,.2)!important;pointer-events:none!important;transition:opacity .35s ease!important;";
+  const rect = element.getBoundingClientRect();
+  pulse.style.left = `${rect.left}px`;
+  pulse.style.top = `${rect.top}px`;
+  pulse.style.width = `${Math.max(20, rect.width)}px`;
+  pulse.style.height = `${Math.max(20, rect.height)}px`;
+  document.documentElement.append(pulse);
+  window.setTimeout(() => { pulse.style.opacity = "0"; window.setTimeout(() => pulse.remove(), 400); }, 1300);
+  return true;
+}
+
+function applyMobileBar() {
+  document.getElementById(MOBILE_BAR_ID)?.remove();
+  const settings = profile().mobileBar;
+  if (!profile().enabled || !settings.enabled) return;
+  const light = settings.theme === "light";
+  const bar = document.createElement("div");
+  bar.id = MOBILE_BAR_ID;
+  bar.textContent = settings.text || location.hostname.replace(/^www\./, "");
+  bar.style.cssText = `position:fixed!important;left:50%!important;bottom:18px!important;transform:translateX(-50%)!important;z-index:2147483647!important;display:block!important;max-width:calc(100vw - 56px)!important;padding:7px 16px!important;border-radius:18px!important;background:${light ? "rgba(255,255,255,.96)" : "rgba(48,48,52,.92)"}!important;color:${light ? "#111" : "#fff"}!important;border:1px solid ${light ? "rgba(0,0,0,.1)" : "rgba(255,255,255,.16)"}!important;box-shadow:0 8px 24px rgba(0,0,0,.24)!important;font:500 12px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif!important;line-height:1!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;pointer-events:none!important;`;
+  document.documentElement.append(bar);
 }
 
 function startObserver() {
   observer?.disconnect();
-  observer = new MutationObserver(scheduleScan);
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["style", "class", "src", "width", "height"]
+  observer = new MutationObserver((mutations) => {
+    const externalChange = mutations.some((mutation) => {
+      const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+      return !target?.closest?.(OWNED_SELECTOR);
+    });
+    if (externalChange) scheduleScan();
   });
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "src", "width", "height"] });
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !changes[STORAGE_KEY]) return;
-  config = {
-    ...config,
-    ...(changes[STORAGE_KEY].newValue || {})
-  };
-  config.onlyAdIds ||= [];
-  config.mobileBar ||= { enabled: false, theme: "dark", text: "" };
-  applyMobileBar();
-  scheduleScan({ reset: true });
+  loadConfig().then(() => {
+    if (!profile().enabled) {
+      setIdentify(false);
+      setPicker(false);
+    }
+    applyMobileBar();
+    scheduleScan({ reset: true });
+  });
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type === "PRINTS_DEMO_OPL_REFRESH") {
-    loadConfig().then(() => {
-      applyMobileBar();
-      scanPage({ reset: true });
-    });
-  }
   if (message?.type === "PRINTS_DEMO_OPL_GET_DETECTED") {
-    sendResponse({ slots: detectVisibleAds() });
+    scanPage();
+    sendResponse({ slots: detectedSlots(), siteKey: siteKey(), hostname: location.hostname || "Arquivo local", identifyMode, pickerMode, isolatedSlotKey });
+    return false;
   }
+  if (message?.type === "PRINTS_DEMO_OPL_GET_SESSION") {
+    sendResponse({ identifyMode, pickerMode, isolatedSlotKey });
+    return false;
+  }
+  if (message?.type === "PRINTS_DEMO_OPL_SET_IDENTIFY") {
+    if (message.enabled) setPicker(false);
+    sendResponse({ identifyMode: setIdentify(message.enabled) });
+    return false;
+  }
+  if (message?.type === "PRINTS_DEMO_OPL_SET_PICKER") {
+    sendResponse({ pickerMode: setPicker(message.enabled) });
+    return false;
+  }
+  if (message?.type === "PRINTS_DEMO_OPL_FOCUS_SLOT") {
+    sendResponse({ ok: focusSlot(message.slotKey) });
+    return false;
+  }
+  if (message?.type === "PRINTS_DEMO_OPL_SET_ISOLATED") {
+    isolatedSlotKey = message.slotKey || "";
+    scanPage({ reset: true });
+    sendResponse({ isolatedSlotKey });
+    return false;
+  }
+  if (message?.type === "PRINTS_DEMO_OPL_REFRESH") {
+    loadConfig().then(() => { applyMobileBar(); scanPage({ reset: true }); sendResponse({ ok: true }); });
+    return true;
+  }
+  return false;
 });
 
 loadConfig().then(() => {
   applyMobileBar();
   scanPage({ reset: true });
-  window.addEventListener("scroll", scheduleScan, { passive: true });
-  window.addEventListener("resize", scheduleScan);
+  window.addEventListener("scroll", () => { scheduleMarkerUpdate(); scheduleScan(); }, { passive: true });
+  window.addEventListener("resize", () => { scheduleMarkerUpdate(); scheduleScan(); });
+  [900, 2600, 6500].forEach((delay) => window.setTimeout(() => scheduleScan(), delay));
 });

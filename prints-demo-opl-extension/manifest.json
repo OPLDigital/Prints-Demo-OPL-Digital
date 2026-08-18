@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Prints Demo - OPL Digital",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Substitui criativos exibidos em slots de anuncios por imagens de preview para prints demo.",
   "action": {
     "default_icon": {
@@ -19,14 +19,16 @@
     "48": "assets/icon48.png",
     "128": "assets/icon128.png"
   },
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'; img-src 'self' data: http: https:"
   },
   "permissions": [
     "activeTab",
     "storage",
-    "unlimitedStorage",
-    "windows"
+    "unlimitedStorage"
   ],
   "content_scripts": [
     {

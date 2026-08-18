@@ -7,94 +7,68 @@
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
-    <main class="popup-shell">
-      <header class="brand">
+    <main class="app-shell">
+      <header class="topbar">
         <img src="assets/Logo_Negativo.svg" alt="OPL Digital">
-        <div>
-          <h1>Prints Demo</h1>
-          <p>Prepare prints de midia com rapidez</p>
-        </div>
+        <div class="topbar-copy"><span class="eyebrow">OPL Studio</span><h1>Prints Demo</h1><small>Troca de mídia para apresentações</small></div>
+        <label class="master-switch" title="Ativar ou desativar a extensão">
+          <input id="enabled" type="checkbox"><span aria-hidden="true"></span><strong>Ativa</strong>
+        </label>
       </header>
 
-      <section class="status-card">
-        <label class="toggle-row">
-          <span>
-            <strong>Modo de edicao</strong>
-            <small id="status">Pronto para editar a pagina.</small>
-          </span>
-          <input id="enabled" type="checkbox">
-        </label>
-        <div class="quick-actions">
-          <button id="refreshPage" class="primary-action" type="button">Aplicar agora</button>
-          <button id="detectAgain" type="button">Buscar anuncios</button>
-          <button id="pinPanel" type="button">Painel fixo</button>
-          <button id="clearAll" type="button">Limpar</button>
+      <section class="workspace-card">
+        <div class="page-context">
+          <span class="status-dot" aria-hidden="true"></span>
+          <div><strong id="siteName">Aba atual</strong><small id="status" role="status">Conectando à página…</small></div>
+        </div>
+        <div class="stats" aria-label="Resumo dos anúncios">
+          <div><strong id="foundCount">0</strong><span>encontrados</span></div>
+          <div><strong id="configuredCount">0</strong><span>configurados</span></div>
+          <div><strong id="visibleCount">0</strong><span>visíveis</span></div>
+        </div>
+        <div class="primary-actions">
+          <button id="identifyAds" class="button button-accent" type="button"><span class="button-icon">#</span><span><strong>Identificar espaços</strong><small>Mostrar etiquetas na página</small></span></button>
+          <button id="pickAd" class="button button-secondary" type="button"><span class="button-icon">⌖</span><span><strong>Selecionar na página</strong><small>Para anúncios não detectados</small></span></button>
         </div>
       </section>
 
-      <section class="control-card compact-card">
-        <div class="section-title">
-          <div>
-            <h2>Barra mobile</h2>
-            <p>Adiciona a barra inferior do iPhone ao print.</p>
-          </div>
-        </div>
-        <label class="toggle-row compact-toggle">
-          <span>
-            <strong>Mostrar barra</strong>
-            <small>Aparece no screenshot do navegador.</small>
-          </span>
-          <input id="mobileBarEnabled" type="checkbox">
-        </label>
-        <div class="mobile-grid">
-          <label>
-            <span>Estilo</span>
-            <select id="mobileBarTheme">
-              <option value="dark">Cinza + branco</option>
-              <option value="light">Branco + preto</option>
-            </select>
-          </label>
-          <label>
-            <span>Texto</span>
-            <input id="mobileBarText" type="text" placeholder="dominio.com.br">
-          </label>
-        </div>
-      </section>
-
-      <section class="control-card">
-        <div class="section-title">
-          <div>
-            <h2>Anuncios encontrados</h2>
-            <p>Escolha o slot, troque o criativo e controle o que fica visivel.</p>
+      <section class="section-card">
+        <div class="section-heading">
+          <div><span class="eyebrow">Página atual</span><h2>Espaços publicitários</h2></div>
+          <div class="heading-tools">
+            <label class="filter-field"><span class="sr-only">Filtrar anúncios</span><input id="adFilter" type="search" placeholder="Filtrar…"></label>
+            <button id="detectAgain" class="refresh-button" type="button" title="Buscar anúncios novamente" aria-label="Buscar anúncios novamente">↻</button>
           </div>
         </div>
         <div id="adList" class="ad-list"></div>
       </section>
 
-      <section class="control-card">
-        <div class="section-title">
-          <div>
-            <h2>Tamanho manual</h2>
-            <p>Use quando o formato desejado ainda nao apareceu na lista.</p>
-          </div>
+      <details class="section-card settings-card">
+        <summary><span><span class="eyebrow">Ajustes opcionais</span><strong>Ferramentas para o print</strong></span><span class="chevron" aria-hidden="true">⌄</span></summary>
+        <div class="settings-content">
+          <section class="setting-block">
+            <div class="setting-title">
+              <div><strong>Barra mobile</strong><small>Simula a barra inferior no screenshot.</small></div>
+              <label class="compact-switch"><input id="mobileBarEnabled" type="checkbox"><span aria-hidden="true"></span></label>
+            </div>
+            <div class="field-grid">
+              <label><span>Estilo</span><select id="mobileBarTheme"><option value="dark">Cinza e branco</option><option value="light">Branco e preto</option></select></label>
+              <label><span>Texto</span><input id="mobileBarText" type="text" placeholder="dominio.com.br"></label>
+            </div>
+          </section>
+          <section class="setting-block">
+            <div class="setting-title"><div><strong>Tamanho manual</strong><small>Adicione um formato que não foi detectado.</small></div></div>
+            <div class="manual-row">
+              <label><span>Largura</span><input id="customW" type="number" min="1" max="4000" placeholder="300"></label>
+              <label><span>Altura</span><input id="customH" type="number" min="1" max="4000" placeholder="250"></label>
+              <label class="upload-button"><span>Escolher criativo</span><input id="customFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+            </div>
+          </section>
+          <button id="clearAll" class="danger-link" type="button">Remover todos os criativos deste site</button>
         </div>
-        <div class="custom-grid">
-          <label>
-            <span>Largura</span>
-            <input id="customW" type="number" min="1" placeholder="300">
-          </label>
-          <label>
-            <span>Altura</span>
-            <input id="customH" type="number" min="1" placeholder="250">
-          </label>
-        </div>
-        <label class="file-pill">
-          <span>Adicionar criativo</span>
-          <input id="customFile" type="file" accept="image/png,image/jpeg,image/gif">
-        </label>
-      </section>
+      </details>
     </main>
-
+    <template id="emptyTemplate"><div class="empty-state"><strong>Nenhum anúncio encontrado</strong><span>Role a página para carregar os anúncios e atualize a busca.</span></div></template>
     <script src="popup.js"></script>
   </body>
 </html>

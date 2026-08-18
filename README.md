@@ -40,11 +40,20 @@ Nao apague nem mova a pasta depois da instalacao. O navegador utiliza os arquivo
 
 1. Abra a pagina onde deseja criar o print.
 2. Clique no icone **Prints Demo - OPL Digital** no navegador.
-3. Escolha o criativo desejado em cada espaco de anuncio.
-4. Deixe o modo de edicao ativado.
-5. Use **Aplicar agora** quando precisar reaplicar os criativos.
+3. Use **Identificar espacos** para visualizar os anuncios diretamente na pagina.
+4. Escolha se o criativo sera aplicado somente naquele espaco ou em todos os anuncios do mesmo tamanho.
+5. Se um anuncio nao for detectado, use **Selecionar na pagina** e clique diretamente sobre ele.
 
-A extensao tambem permite abrir um painel fixo, exibir somente um anuncio e simular uma barra inferior para prints mobile.
+A extensao tambem permite localizar ou isolar um anuncio, usar formatos manuais e simular uma barra inferior para prints mobile. As configuracoes ficam separadas por site.
+
+## Novidades da versao 0.3.0
+
+- Interface redesenhada e mais legivel.
+- Identificadores visuais diretamente sobre os espacos publicitarios.
+- Substituicao individual ou por tamanho.
+- Deteccao de formatos responsivos, iframes, anuncios atrasados e shadow DOM.
+- Selecao manual para sites com estruturas publicitarias incomuns.
+- Criativos armazenados localmente em uma base propria da extensao.
 
 ## Privacidade
 
@@ -52,5 +61,4 @@ As imagens selecionadas ficam armazenadas localmente no navegador. A extensao na
 
 ## Versao
 
-Versao atual: `0.1.0`
-
+Versao atual: `0.3.0`
